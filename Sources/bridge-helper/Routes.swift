@@ -107,6 +107,18 @@ enum Routes {
         throw HelperError("Could not add route \(entry): \(result.output.trimmingCharacters(in: .whitespacesAndNewlines))")
     }
 
+    /// Update in place so a failed gateway change leaves the previous route intact.
+    static func move(_ old: RouteEntry, to next: RouteEntry) -> RouteEntry {
+        let result = run(route, ["-n", "change"] + next.arguments)
+        if result.succeeded { return next }
+        // The kernel may have removed the route when the old link went down.
+        do {
+            if try add(next) { return next }
+        } catch { log("  ! \(error)") }
+        log("  ! Could not move \(old) to \(next)")
+        return old
+    }
+
     static func delete(_ entry: RouteEntry, quiet: Bool = false) {
         let result = run(route, ["-q", "-n", "delete"] + entry.arguments)
         if result.succeeded, !quiet {

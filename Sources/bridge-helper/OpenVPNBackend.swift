@@ -140,8 +140,7 @@ final class OpenVPNBackend: TunnelBackend {
                 moved.append(route)
                 continue
             }
-            Routes.delete(route)
-            moved.append((try? Routes.add(next)) == true ? next : route)
+            moved.append(Routes.move(route, to: next))
         }
         locked { _extraRoutes = moved }
     }

@@ -262,14 +262,15 @@ final class DNSManager {
 
     private func applyDisplacedLocked() {
         guard override == nil, let pending = displaced, primaryServiceID() != nil else { return }
-        displaced = nil
         if let warning = overridePrimaryLocked(tunnel: pending.tunnel, servers: pending.servers) {
             log("  ! \(warning)")
+        } else {
+            displaced = nil
         }
     }
 
-    private static func encode(_ value: CFPropertyList?) -> Data? {
-        value.flatMap { try? PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) }
+    private static func encode(_ value: CFPropertyList?) throws -> Data? {
+        try value.flatMap { try PropertyListSerialization.data(fromPropertyList: $0, format: .binary, options: 0) }
     }
 
     private static func decode(_ data: Data?) -> CFPropertyList? {
@@ -284,10 +285,16 @@ final class DNSManager {
         let (stateKey, setupKey) = keys(service)
         let ours = Self.bridgeTunnel(ofService: service) != nil
         if override == nil {
-            override = Override(tunnel: tunnel, serviceID: service, servers: servers,
+            do {
+                override = try Override(tunnel: tunnel, serviceID: service, servers: servers,
                                 originalState: Self.encode(SCDynamicStoreCopyValue(store, stateKey as CFString)),
                                 originalSetup: ours ? nil : Self.encode(SCDynamicStoreCopyValue(store, setupKey as CFString)))
-            persistOverride()
+                try persistOverride()
+            } catch {
+                override = nil
+                log("  ! DNS backup failed: \(error)")
+                return "Could not save the original DNS settings. System DNS left unchanged."
+            }
         }
         for key in overrideKeys(service) {
             var dns = (SCDynamicStoreCopyValue(store, key as CFString) as? [String: Any]) ?? [:]
@@ -332,9 +339,10 @@ final class DNSManager {
         watchdog = nil
     }
 
-    private func persistOverride() {
-        guard let override, let data = try? PropertyListEncoder().encode(override) else { return }
-        try? data.write(to: URL(fileURLWithPath: Self.overridePath), options: .atomic)
+    private func persistOverride() throws {
+        guard let override else { return }
+        let data = try PropertyListEncoder().encode(override)
+        try data.write(to: URL(fileURLWithPath: Self.overridePath), options: .atomic)
     }
 
     /// DHCP renewals or another VPN may rewrite the primary service's DNS, and the
@@ -351,12 +359,12 @@ final class DNSManager {
                 if self.displaced != nil { self.applyDisplacedLocked() } else { self.stopWatchdogLocked() }
                 return
             }
-            let service = self.primaryServiceID()
+            guard let service = self.primaryServiceID() else { return }
             if service != saved.serviceID {
                 log("  primary network service changed; moving DNS override")
-                let tunnel = saved.tunnel, servers = saved.servers
+                self.displaced = (saved.tunnel, saved.servers)
                 self.restoreOverrideLocked()
-                _ = self.overridePrimaryLocked(tunnel: tunnel, servers: servers)
+                self.applyDisplacedLocked()
                 return
             }
             let current = (SCDynamicStoreCopyValue(self.store, self.keys(saved.serviceID).state as CFString)

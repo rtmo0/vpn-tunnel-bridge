@@ -13,6 +13,7 @@ USAGE
   bridge up <name | file | link> [--name <n>]  Connect a tunnel
   bridge down <name> | --all                 Disconnect
   bridge status [name]                       Live status
+  bridge diagnose <name> <host>              Check DNS, routes and TCP port 443
   bridge check <name | file>                 Validate a config and show what will be applied
   bridge remove <name>                       Delete a saved tunnel (and its saved passwords)
   bridge forget <name>                       Delete saved passwords of a tunnel
@@ -401,6 +402,15 @@ func run() throws {
             if index > 0 { print("") }
             printStatus(status)
         }
+
+    case "diagnose":
+        guard arguments.count == 2, let name = arguments.first, let host = arguments.last else {
+            throw CLIError("Usage: bridge diagnose <name> <host>")
+        }
+        guard let status = try HelperClient.statuses().first(where: { $0.name == name }) else {
+            throw CLIError("Tunnel '\(name)' is not running")
+        }
+        try diagnose(status, host: host)
 
     case "check":
         guard let reference = arguments.first else { throw CLIError("Usage: bridge check <name | file>") }

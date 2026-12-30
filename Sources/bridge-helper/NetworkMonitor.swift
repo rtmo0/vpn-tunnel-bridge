@@ -6,6 +6,8 @@ import SystemConfiguration
 final class NetworkMonitor {
     private var store: SCDynamicStore?
     private let queue = DispatchQueue(label: "com.rtmo0.bridge.helper.network")
+    private let wakeCheck = DispatchSource.makeTimerSource()
+    private var lastCheck = Date()
     private var pending: DispatchWorkItem?
     private let onChange: () -> Void
 
@@ -23,6 +25,18 @@ final class NetworkMonitor {
         SCDynamicStoreSetNotificationKeys(store, keys, nil)
         SCDynamicStoreSetDispatchQueue(store, queue)
         self.store = store
+
+        // Sleep can leave the same primary service and produce no network notification.
+        wakeCheck.schedule(wallDeadline: .now() + 30, repeating: 30, leeway: .seconds(5))
+        wakeCheck.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.queue.async {
+                let now = Date()
+                if now.timeIntervalSince(self.lastCheck) > 45 { self.changed() }
+                self.lastCheck = now
+            }
+        }
+        wakeCheck.resume()
     }
 
     private func changed() {

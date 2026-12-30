@@ -35,6 +35,7 @@ let package = Package(
             dependencies: ["BridgeCore"],
             linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("Security")]
         ),
+        .testTarget(name: "BridgeHelperTests", dependencies: ["bridge-helper"]),
         .testTarget(
             name: "BridgeCoreTests",
             dependencies: ["BridgeCore"]

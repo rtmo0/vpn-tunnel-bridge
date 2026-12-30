@@ -273,6 +273,7 @@ bridge login my-server            # OpenConnect: check the login without connect
 bridge list                       # saved tunnels and their state
 bridge up my-server               # connect
 bridge status                     # handshake, traffic, interface
+bridge diagnose my-server example.com  # routes, system DNS and a TCP connection to the chosen host on 443
 bridge down my-server             # disconnect (or: bridge down --all)
 bridge check file.ovpn            # validate without connecting
 ```

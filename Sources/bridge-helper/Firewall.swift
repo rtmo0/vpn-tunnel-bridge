@@ -22,10 +22,12 @@ final class Firewall {
         var isEmpty: Bool { !killSwitch && !blockIPv6 }
     }
 
+    private(set) var warning: String?
     private var current: Rules?
     private var token: String?
 
     func apply(_ rules: Rules) {
+        warning = nil
         if rules.isEmpty {
             clear()
             return
@@ -34,10 +36,16 @@ final class Firewall {
         let text = Self.render(rules)
         let load = runWithInput(Self.pfctl, ["-a", Self.anchor, "-f", "-"], input: text)
         guard load.status == 0 else {
+            warning = "Firewall rules rejected. Check the kill switch and IPv6 protection in the helper log."
             log("! pf rules rejected: \(load.output.trimmingCharacters(in: .whitespacesAndNewlines))")
             return
         }
         enable()
+        guard token != nil else {
+            warning = "Could not enable pf. Firewall protection is unconfirmed."
+            run(Self.pfctl, ["-a", Self.anchor, "-F", "all"])
+            return
+        }
         current = rules
         var what: [String] = []
         if rules.killSwitch { what.append("kill switch") }
@@ -92,14 +100,21 @@ final class Firewall {
         guard token == nil else { return }
         let result = run(Self.pfctl, ["-E"])
         // "Token : 1234567890"
-        for line in result.output.split(separator: "\n") where line.contains("Token") {
-            token = line.split(separator: ":").last.map { $0.trimmingCharacters(in: .whitespaces) }
-        }
+        token = Self.enableToken(result)
         if let token {
             try? token.write(toFile: Self.tokenPath, atomically: true, encoding: .utf8)
         } else {
             log("! could not enable pf: \(result.output.trimmingCharacters(in: .whitespacesAndNewlines))")
         }
+    }
+
+    static func enableToken(_ result: CommandResult) -> String? {
+        guard result.succeeded else { return nil }
+        for line in result.output.split(separator: "\n") {
+            let parts = line.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            if parts.count == 2, parts[0] == "Token", UInt64(parts[1]) != nil { return parts[1] }
+        }
+        return nil
     }
 
     private func release() {

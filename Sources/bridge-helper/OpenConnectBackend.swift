@@ -183,11 +183,20 @@ final class OpenConnectBackend: TunnelBackend {
         let dev = network.interface
         var added: [RouteEntry] = []
         defer { locked { _routes += added } }
+        var routeWarnings: [String] = []
+        func install(_ entry: RouteEntry) {
+            do {
+                if try Routes.add(entry) { added.append(entry) }
+            } catch {
+                routeWarnings.append(String(describing: error))
+            }
+        }
 
         // 1. Keep the VPN server on the physical uplink before routes into the tunnel exist.
         if let gw = network.gateway, let ip = IPAddress(gw),
            plan.networks.contains(where: { $0.contains(ip) }) || plan.isFullTunnel {
-            if let pin = Self.gatewayPin(gw, excluding: dev), (try? Routes.add(pin)) == true { added.append(pin) }
+            if let pin = Self.gatewayPin(gw, excluding: dev) { install(pin) }
+            else { routeWarnings.append("No direct route to VPN gateway \(gw).") }
         }
 
         // 2. Addresses and MTU (utun is point-to-point, like vpnc-script does on macOS).
@@ -197,7 +206,7 @@ final class OpenConnectBackend: TunnelBackend {
         try Interface.configure(dev, addresses: addresses, mtu: network.mtu ?? 1300)
         if let subnet = network.ipv4Network, subnet.prefix < 32 {
             let entry = RouteEntry(destination: subnet.masked.description, ipv6: false, gateway: nil, interface: dev)
-            if (try? Routes.add(entry)) == true { added.append(entry) }
+            install(entry)
         }
 
         // 3. Routes into the tunnel, then exclusions via the uplink.
@@ -205,16 +214,19 @@ final class OpenConnectBackend: TunnelBackend {
         for net in plan.networks where !net.isIPv6 || network.ipv6 != nil {
             for entry in Routes.tunnelRoutes(for: net, interface: dev) where !seen.contains(entry) {
                 seen.insert(entry)
-                if (try? Routes.add(entry)) == true { added.append(entry) }
+                install(entry)
             }
         }
         for net in plan.bypass {
-            guard let uplink = Routes.uplink(excluding: [dev]) else { break }
+            guard let uplink = Routes.uplink(excluding: [dev]) else {
+                routeWarnings.append("No uplink for excluded networks.")
+                break
+            }
             guard !net.isIPv6 else { continue }
             let m = net.masked
             let entry = RouteEntry(destination: m.prefix == m.maxPrefix ? "\(m.address)" : m.description, ipv6: false,
                                    gateway: uplink.gateway, interface: uplink.gateway == nil ? uplink.interface : nil)
-            if (try? Routes.add(entry)) == true { added.append(entry) }
+            install(entry)
         }
 
         // 4. DNS.
@@ -227,7 +239,7 @@ final class OpenConnectBackend: TunnelBackend {
         locked {
             _network = network
             _plan = plan
-            _warnings = [warning, network.banner.map { "Server message: \($0)" }].compactMap { $0 }
+            _warnings = routeWarnings + [warning, network.banner.map { "Server message: \($0)" }].compactMap { $0 }
         }
         log("  '\(tunnel)' configured on \(dev): \(network.ipv4 ?? "-"), "
             + (plan.isFullTunnel ? "all traffic" : "\(plan.networks.count) network(s)")

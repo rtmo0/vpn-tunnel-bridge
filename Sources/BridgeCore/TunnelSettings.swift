@@ -109,6 +109,11 @@ public struct TunnelSettings: Codable, Equatable, Sendable {
         }
     }
 
+    package func needsLocalDNSPin(_ address: IPAddress) -> Bool {
+        excludeLocalNetworks && dnsMode == .config
+            && Self.localNetworks.contains { IPNetwork($0)?.contains(address) == true }
+    }
+
     var parsedNetworks: [IPNetwork] { networks.compactMap(IPNetwork.init) }
 
     /// Domains in `networks` whose sites go direct (`.allExceptListed` only), normalized.

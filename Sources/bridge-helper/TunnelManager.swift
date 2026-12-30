@@ -128,7 +128,7 @@ final class TunnelManager {
                 }
                 killSwitchHolds[name] = nil
                 updateFirewall()
-                return HelperResponse(ok: true, tunnels: [status])
+                return HelperResponse(ok: true, tunnels: [tunnels[name].map(self.status(of:)) ?? status])
             case .down:
                 guard let name = request.name else { return .failure("No tunnel name") }
                 killSwitchHolds[name] = nil
@@ -173,6 +173,11 @@ final class TunnelManager {
                                      profile: profile, profileAssets: profileAssets)
         guard let tunnel = tunnels[name] else { return status }
         tunnel.settings = settings
+        // Startup checks run before the tunnel has its settings.
+        if settings.excludeLocalNetworks {
+            ensureDNSPins()
+            saveState()
+        }
         attachDirectSites(tunnel)
         return self.status(of: tunnel)
     }
@@ -685,10 +690,15 @@ final class TunnelManager {
     func networkChanged() {
         let ours = Set(tunnels.values.compactMap { $0.backend?.interface }.filter { !$0.isEmpty })
         guard let uplink = Routes.uplink(excluding: ours) else {
+            lastUplink = nil
             log("network change: no uplink (offline?)")
             return
         }
-        if let last = lastUplink, last.gateway == uplink.gateway, last.interface == uplink.interface { return }
+        if let last = lastUplink, last.gateway == uplink.gateway, last.interface == uplink.interface {
+            ensureServerPins()
+            updateFirewall()
+            return
+        }
         log("network change: uplink is now \(uplink.gateway ?? "-") on \(uplink.interface ?? "?")")
         lastUplink = uplink
 
@@ -735,8 +745,7 @@ final class TunnelManager {
                     moved.append(route)
                     continue
                 }
-                Routes.delete(route)
-                if (try? Routes.add(next)) == true { moved.append(next) } else { moved.append(route) }
+                moved.append(Routes.move(route, to: next))
             }
             tunnel.routes = moved
             log("  '\(tunnel.name)' now reaches its server via \(uplink.interface ?? "?")")
@@ -763,13 +772,12 @@ final class TunnelManager {
         for tunnel in tunnels.values {
             for server in servers(of: tunnel) {
                 guard let ip = IPAddress(server), !ip.isIPv6,
-                      !tunnel.routes.contains(where: { $0.destination == server }),
                       let path = Routes.lookup(server, ipv6: false), let interface = path.interface,
                       Routes.isVirtual(interface), interface != uplink.interface else { continue }
                 let pin = RouteEntry(destination: server, ipv6: false, gateway: uplink.gateway,
                                      interface: uplink.gateway == nil ? uplink.interface : nil)
                 if (try? Routes.add(pin)) == true {
-                    tunnel.routes.append(pin)
+                    if !tunnel.routes.contains(pin) { tunnel.routes.append(pin) }
                     log("  '\(tunnel.name)' server \(server) now goes directly via \(uplink.interface ?? "?")")
                 }
             }
@@ -777,7 +785,7 @@ final class TunnelManager {
         saveState()
     }
 
-    /// Keeps the DNS servers of a tunnel that takes all traffic inside that tunnel. Another
+    /// Keep full-tunnel DNS inside the VPN even when local networks bypass it. Another
     /// tunnel's more specific route (e.g. an OpenVPN server pushing 10.0.0.0/8) would
     /// otherwise capture a DNS server like 10.17.0.1, and with it every name lookup.
     private func ensureDNSPins() {
@@ -786,12 +794,11 @@ final class TunnelManager {
             guard let own = tunnel.backend?.interface, !own.isEmpty else { continue }
             for server in dns.servers(for: tunnel.name) {
                 guard let ip = IPAddress(server), !ip.isIPv6,
-                      !tunnel.routes.contains(where: { $0.destination == server && $0.interface == own }),
                       let interface = Routes.lookup(server, ipv6: false)?.interface,
-                      interface != own, ours.contains(interface) else { continue }
+                      interface != own, ours.contains(interface) || tunnel.settings.needsLocalDNSPin(ip) else { continue }
                 let pin = RouteEntry(destination: server, ipv6: false, gateway: nil, interface: own)
                 if (try? Routes.add(pin)) == true {
-                    tunnel.routes.append(pin)
+                    if !tunnel.routes.contains(pin) { tunnel.routes.append(pin) }
                     let other = tunnels.values.first { $0.backend?.interface == interface }?.name ?? interface
                     log("  '\(tunnel.name)' DNS \(server) kept in \(own) (routes of '\(other)' cover it)")
                 }
@@ -810,6 +817,7 @@ final class TunnelManager {
 
     private func status(of tunnel: ActiveTunnel) -> TunnelStatus {
         var status = backendStatus(of: tunnel)
+        if let warning = firewall.warning { status.warnings.append(warning) }
         if let router = tunnel.directSites {
             let sites = router.statuses()
             status.directSites = sites.isEmpty ? nil : sites

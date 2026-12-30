@@ -44,6 +44,19 @@ AllowedIPs = 0.0.0.0/0, ::/0
         #expect(bypass.map(\.description).contains("192.168.0.0/16"))
     }
 
+    @Test func localBypassKeepsVPNResolverInTunnel() {
+        var settings = TunnelSettings()
+        let resolver = IPAddress("10.17.0.1")!
+        #expect(!settings.needsLocalDNSPin(resolver))
+        settings.excludeLocalNetworks = true
+        #expect(settings.needsLocalDNSPin(resolver))
+        #expect(!settings.needsLocalDNSPin(IPAddress("1.1.1.1")!))
+        settings.dnsMode = .custom
+        #expect(!settings.needsLocalDNSPin(resolver))
+        settings.dnsMode = .system
+        #expect(!settings.needsLocalDNSPin(resolver))
+    }
+
     @Test func customAndSplitDNS() throws {
         var s = TunnelSettings()
         s.dnsMode = .custom
