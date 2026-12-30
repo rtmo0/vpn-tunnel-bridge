@@ -332,7 +332,7 @@ open build/Bridge.app
 scripts/make-dmg.sh        # optional: build/Bridge-<version>.dmg with the installer script
 ```
 
-`swift test` runs the unit tests. Pushing a tag such as `v0.9.1` makes GitHub Actions build, test and publish a release with the DMG and the updater's ZIP, which existing installs pick up as an update. Release notes come from `docs/releases/<tag>.md` when it exists.
+Run `swift test` locally before tagging. Pushing a tag such as `v0.9.1` makes GitHub Actions build and publish a release with the DMG and the updater's ZIP, which existing installs pick up as an update. Release notes come from `docs/releases/<tag>.md` when it exists.
 
 ### Project layout
 
